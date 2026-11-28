@@ -8,6 +8,7 @@ struct KeypadButton: Identifiable, Codable {
     var id = UUID()
     var label: String
     var keys: [UInt32]
+    var joystick: StickSide? = nil
     var mode: KeypadMode = .hold
     // Fractions of the available travel keep buttons reachable after rotation.
     var x: Double = 0.5
@@ -98,4 +99,23 @@ final class KeypadInput {
     }
 
     func releaseAll() { for id in Array(active.keys) { release(id) } }
+}
+
+enum StickSide: String, Codable, CaseIterable {
+    case left, right
+    var title: String { self == .left ? "Left joystick" : "Right joystick" }
+}
+
+struct StickVector: Equatable {
+    var x: Double
+    var y: Double
+    static let center = Self(x: 0, y: 0)
+    static func from(x: Double, y: Double) -> Self {
+        let length = hypot(x, y)
+        guard length > 0.08 else { return .center }
+        let scale = min(1, (length - 0.08) / 0.92) / length
+        return Self(x: x * scale, y: y * scale)
+    }
+    var axisX: Int16 { Int16((x * 32767).rounded()) }
+    var axisY: Int16 { Int16((y * 32767).rounded()) }
 }

@@ -49,3 +49,12 @@ for entry in KeypadKeys.pad {
     input.down(control)
     expect([e(entry.code, true), e(entry.code, false)], "gamepad press and release")
 }
+
+precondition(StickVector.from(x: 0.02, y: -0.03) == .center)
+precondition(StickVector.from(x: 2, y: 0).axisX == 32767)
+precondition(StickVector.from(x: 0, y: -1).axisY == -32767)
+let diagonal = StickVector.from(x: 1, y: 1)
+precondition(diagonal.axisX == diagonal.axisY && diagonal.axisX == 23170)
+let analog = KeypadButton(label: "Move", keys: [], joystick: .left)
+let savedStick = try JSONDecoder().decode(KeypadButton.self, from: JSONEncoder().encode(analog))
+precondition(savedStick.joystick == .left && decoded.joystick == nil)

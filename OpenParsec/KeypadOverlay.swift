@@ -26,6 +26,20 @@ final class KeypadStore: ObservableObject {
         }
     }
 
+    @Published private(set) var sticks: [StickSide: StickVector] = [:]
+    func move(_ side: StickSide, to v: StickVector) {
+        let old = sticks[side] ?? .center
+        guard old != v else { return }
+        usedGamepad = true
+        sticks[side] = v
+        if old.axisX != v.axisX {
+            CParsec.sendGameControllerAxisMessage(controllerId: Self.touchController, side == .left ? GAMEPAD_AXIS_LX : GAMEPAD_AXIS_RX, v.axisX)
+        }
+        if old.axisY != v.axisY {
+            CParsec.sendGameControllerAxisMessage(controllerId: Self.touchController, side == .left ? GAMEPAD_AXIS_LY : GAMEPAD_AXIS_RY, v.axisY)
+        }
+    }
+
     func unplug() {
         releaseAll()
         if usedGamepad {
@@ -49,7 +63,7 @@ final class KeypadStore: ObservableObject {
            let saved = try? JSONDecoder().decode([KeypadButton].self, from: data) {
             var ids = Set<UUID>()
             buttons = saved.filter { button in
-                button.x.isFinite && button.y.isFinite && !button.keys.isEmpty &&
+                button.x.isFinite && button.y.isFinite && (button.joystick != nil || !button.keys.isEmpty) &&
                 button.keys.allSatisfy { code in (KeypadKeys.all + KeypadKeys.pad).contains { $0.code == code } } &&
                 ids.insert(button.id).inserted
             }
@@ -65,7 +79,10 @@ final class KeypadStore: ObservableObject {
         UserDefaults.standard.set(opacity, forKey: "keypad.opacity.v1")
     }
 
-    func releaseAll() { input.releaseAll(); revision += 1 }
+    func releaseAll() {
+        for side in StickSide.allCases { move(side, to: .center) }
+        input.releaseAll(); revision += 1
+    }
     func down(_ button: KeypadButton) { input.down(button); revision += 1 }
     func up(_ button: KeypadButton) { input.up(button); revision += 1 }
 }
@@ -128,17 +145,22 @@ struct KeypadOverlay: View {
     @State private var selected: KeypadButton?
     @State private var settings = false
     @State private var confirmReset = false
-    @State private var dragOrigins: [UUID: CGPoint] = [:]
+    @State private var stickToRemove: KeypadButton?
 
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
                 Spacer(minLength: 72)
                 if editing {
-                    Button(action: {
-                        store.releaseAll()
-                        selected = KeypadButton(label: "", keys: [])
-                    }) { Label("Add", systemImage: "plus") }
+                    Menu {
+                        Button("Button or combo") { selected = KeypadButton(label: "", keys: []) }
+                        ForEach(StickSide.allCases, id: \.self) { side in
+                            Button(side.title) {
+                                store.buttons.append(KeypadButton(label: side.title, keys: [], joystick: side,
+                                    x: side == .left ? 0.08 : 0.92, y: 0.65))
+                            }.disabled(store.buttons.contains { $0.joystick == side })
+                        }
+                    } label: { Label("Add", systemImage: "plus") }
                     Button(action: { settings = true }) { Image(systemName: "slider.horizontal.3") }
                         .accessibilityLabel("Control size and opacity")
                 } else {
@@ -169,19 +191,19 @@ struct KeypadOverlay: View {
                     }
                     ForEach(store.buttons) { button in
                         if editing {
+                            MovableControl(origin: position(button, in: geometry.size), size: geometry.size,
+                                extent: extent(button), tap: {
+                                    if button.joystick != nil { stickToRemove = button } else { selected = button }
+                                }, save: { x, y in
+                                    guard let i = store.buttons.firstIndex(where: { $0.id == button.id }) else { return }
+                                    var moved = store.buttons[i]
+                                    moved.x = x; moved.y = y
+                                    store.buttons[i] = moved
+                                }) { visual(button) }
+                        } else if let side = button.joystick {
                             visual(button)
-                                .contentShape(Rectangle())
-                                .onTapGesture { store.releaseAll(); selected = button }
-                                .gesture(DragGesture(minimumDistance: 8).onChanged { value in
-                                    guard let index = store.buttons.firstIndex(where: { $0.id == button.id }) else { return }
-                                    if dragOrigins[button.id] == nil {
-                                        dragOrigins[button.id] = CGPoint(x: button.x, y: button.y)
-                                    }
-                                    guard let origin = dragOrigins[button.id] else { return }
-                                    let travel = travelSize(geometry.size)
-                                    store.buttons[index].x = Double(min(1, max(0, origin.x + value.translation.width / travel.width)))
-                                    store.buttons[index].y = Double(min(1, max(0, origin.y + value.translation.height / travel.height)))
-                                }.onEnded { _ in dragOrigins.removeValue(forKey: button.id) })
+                                .overlay(StickSurface { store.move(side, to: $0) })
+                                .opacity(store.opacity)
                                 .position(position(button, in: geometry.size))
                         } else {
                             visual(button)
@@ -244,23 +266,39 @@ struct KeypadOverlay: View {
                 }
             }.navigationViewStyle(StackNavigationViewStyle())
         }
-        .onChange(of: editing) { _ in store.releaseAll(); dragOrigins.removeAll() }
+        .alert(item: $stickToRemove) { button in
+            Alert(title: Text(button.label), message: Text("Drag this joystick to reposition it."),
+                  primaryButton: .destructive(Text("Remove")) {
+                    store.releaseAll(); store.buttons.removeAll { $0.id == button.id }
+                  }, secondaryButton: .cancel())
+        }
+        .onChange(of: editing) { _ in store.releaseAll() }
         .onDisappear { store.unplug() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in store.releaseAll() }
     }
 
     private var diameter: CGFloat { CGFloat(keySize.isFinite ? min(100, max(44, keySize)) : 56) }
-    private func travelSize(_ size: CGSize) -> CGSize {
-        CGSize(width: max(1, size.width - diameter), height: max(1, size.height - diameter))
-    }
+    private func extent(_ button: KeypadButton) -> CGFloat { button.joystick == nil ? diameter : max(88, diameter * 1.6) }
     private func position(_ button: KeypadButton, in size: CGSize) -> CGPoint {
-        let travel = travelSize(size)
+        let diameter = extent(button)
+        let travel = CGSize(width: max(1, size.width - diameter), height: max(1, size.height - diameter))
         return CGPoint(x: diameter / 2 + CGFloat(min(1, max(0, button.x))) * travel.width,
                        y: diameter / 2 + CGFloat(min(1, max(0, button.y))) * travel.height)
     }
-    private func visual(_ button: KeypadButton) -> some View {
+    @ViewBuilder private func visual(_ button: KeypadButton) -> some View {
         let active = store.input.active[button.id] != nil
-        return VStack(spacing: 3) {
+        if let side = button.joystick {
+            let v = store.sticks[side] ?? .center
+            let width = extent(button)
+            ZStack {
+                Circle().fill(Color.black.opacity(0.38))
+                Circle().stroke(Color.white.opacity(0.55), lineWidth: 1)
+                Circle().fill(Color.white.opacity(0.65)).frame(width: width * 0.4, height: width * 0.4)
+                    .overlay(Text(side == .left ? "L" : "R").foregroundColor(.black))
+                    .offset(x: CGFloat(v.x) * width * 0.3, y: CGFloat(v.y) * width * 0.3)
+            }.frame(width: width, height: width)
+        } else {
+        VStack(spacing: 3) {
             Text(button.label).font(.system(size: 15, weight: .semibold))
                 .lineLimit(2).minimumScaleFactor(0.6).multilineTextAlignment(.center)
             if button.mode == .toggle {
@@ -271,6 +309,7 @@ struct KeypadOverlay: View {
         .foregroundColor(.white)
         .background(active ? Color.blue.opacity(0.7) : Color.clear)
         .modifier(KeypadGlassStyle())
+        }
     }
 }
 
@@ -375,4 +414,53 @@ private struct KeypadButtonEditor: View {
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
+}
+
+private struct MovableControl<Content: View>: View {
+    var origin: CGPoint
+    var size: CGSize
+    var extent: CGFloat
+    var tap: () -> Void
+    var save: (Double, Double) -> Void
+    @ViewBuilder var content: () -> Content
+    @GestureState private var translation: CGSize = .zero
+
+    private func normalized(_ delta: CGSize) -> CGPoint {
+        CGPoint(x: min(1, max(0, (origin.x + delta.width - extent / 2) / max(1, size.width - extent))),
+                y: min(1, max(0, (origin.y + delta.height - extent / 2) / max(1, size.height - extent))))
+    }
+
+    var body: some View {
+        let p = normalized(translation)
+        let drag = DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .updating($translation) { value, state, _ in state = value.translation }
+            .onEnded { value in
+                let end = normalized(value.translation)
+                save(Double(end.x), Double(end.y))
+            }
+        content().contentShape(Rectangle())
+            .gesture(drag.exclusively(before: TapGesture().onEnded { tap() }))
+            .position(x: extent / 2 + p.x * max(1, size.width - extent),
+                      y: extent / 2 + p.y * max(1, size.height - extent))
+    }
+}
+
+private final class StickControl: UIControl {
+    var send: (StickVector) -> Void = { _ in }
+    private func update(_ touch: UITouch) {
+        let point = touch.location(in: self)
+        let radius = max(1, min(bounds.width, bounds.height) * 0.3)
+        send(.from(x: Double((point.x - bounds.midX) / radius),
+                   y: Double((point.y - bounds.midY) / radius)))
+    }
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { update(touch); return true }
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { update(touch); return true }
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) { send(.center) }
+    override func cancelTracking(with event: UIEvent?) { send(.center) }
+}
+
+private struct StickSurface: UIViewRepresentable {
+    var send: (StickVector) -> Void
+    func makeUIView(context: Context) -> StickControl { StickControl() }
+    func updateUIView(_ control: StickControl, context: Context) { control.send = send }
 }
