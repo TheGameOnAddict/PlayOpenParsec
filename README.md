@@ -69,3 +69,17 @@ Device checks: hold W and Space with two fingers; latch Shift and release it;
 hold a tap-only Alt + Tab without repeating; drag buttons in Edit mode; rotate;
 relaunch to check persistence; background or disconnect with keys held; and
 verify the host receives key releases. Check Reduce Transparency and VoiceOver.
+
+### Improved control editor
+
+New controls start empty. Choose **Single key** to replace the selection, or
+**Combo** to add/remove multiple keys. Search the key grid by name; the selected
+keys and generated button label update together. A custom label is optional.
+Tap a control anywhere in Edit mode to customize it, or drag it to move it.
+Use the sliders icon in Edit mode for control size, opacity and a confirmed
+starter-layout reset. Older saved layouts remain available; restore the starter
+layout if your previous buttons overlap on a phone.
+
+Editing blocks touches to the stream and suspends remote keyboard text input.
+Play mode has no layout drag recognizer, allowing held controls and camera/mouse
+touches to work independently. Toggle controls show a lock indicator when latched.

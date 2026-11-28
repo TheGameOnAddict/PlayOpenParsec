@@ -29,7 +29,35 @@ enum KeypadKeys {
         return keys
     }()
 
-    static func name(_ code: UInt32) -> String { all.first { $0.code == code }?.name ?? "\(code)" }
+    // Virtual gamepad bindings live outside the keyboard HID usage range.
+    // First 15 entries follow the ParsecGamepadButton ABI; triggers are axes.
+    static let padBase: UInt32 = 0x10000
+    static let pad: [(name: String, code: UInt32)] = [
+        "A",
+        "B",
+        "X",
+        "Y",
+        "Back / Select",
+        "Guide / Home",
+        "Start / Menu",
+        "L3 · Left stick click",
+        "R3 · Right stick click",
+        "LB · Left bumper",
+        "RB · Right bumper",
+        "D-pad Up",
+        "D-pad Down",
+        "D-pad Left",
+        "D-pad Right",
+        "LT · Left trigger",
+        "RT · Right trigger"
+    ].enumerated().map { (name: $0.element, code: padBase + UInt32($0.offset)) }
+
+    static func select(_ code: UInt32, in keys: [UInt32], combo: Bool) -> [UInt32] {
+        guard combo else { return [code] }
+        return keys.contains(code) ? keys.filter { $0 != code } : keys + [code]
+    }
+
+    static func name(_ code: UInt32) -> String { (all + pad).first { $0.code == code }?.name ?? "\(code)" }
 }
 
 // Each button owns its chord. Shared modifiers stay down until the last owner releases.

@@ -409,12 +409,14 @@ class ParsecViewController: UIViewController, UIScrollViewDelegate, ParsecTouchI
 	}
 	
 	
+	var controlEditorActive = false
 	private var repeatTimer: Timer?
 	private var repeatKeyCode: Int = -1
 	private var optCmdRemapActive = false
 	private var altKeyHeld = false
 
 	override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+		guard !controlEditorActive else { super.pressesBegan(presses, with: event); return }
 		for press in presses {
 			guard let key = press.key else { continue }
 
@@ -1331,10 +1333,12 @@ extension ParsecViewController: UIKeyInput, UITextInputTraits {
 	}
 
 	func insertText(_ text: String) {
+		guard !controlEditorActive else { return }
 		CParsec.sendVirtualKeyboardInput(text: text)
 	}
 
 	func deleteBackward() {
+		guard !controlEditorActive else { return }
 		CParsec.sendVirtualKeyboardInput(text: "BACKSPACE")
 	}
 

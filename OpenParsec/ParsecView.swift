@@ -255,6 +255,7 @@ struct ParsecView: View {
 		ZStack {
 
 			UIViewControllerWrapper(self.parsecViewController)
+				.allowsHitTesting(!keypadEditing)
 				.zIndex(1)
 				.prefersPersistentSystemOverlaysHidden()
 
@@ -359,7 +360,7 @@ struct ParsecView: View {
 							Spacer()
 						}
 					}
-					if !hideKeyboardButton {
+					if !hideKeyboardButton && !keypadEditing {
 						HStack {
 							Button(action: toggleKeyboard) {
 								Image(systemName: "keyboard")
@@ -395,7 +396,7 @@ struct ParsecView: View {
 			.zIndex(2)
 		}
 		.onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ParsecInputReleased"))) { _ in keypad.releaseAll() }
-		.onDisappear { keypad.releaseAll() }
+		.onDisappear { keypad.releaseAll(); parsecViewController.controlEditorActive = false }
 		.statusBarHidden(SettingsHandler.hideStatusBar)
 		.alert(isPresented: $showDCAlert) {
 			Alert(title: Text(DCAlertText),
@@ -408,6 +409,19 @@ struct ParsecView: View {
 					reconnectTo(peerId)
 				  }),
 				  secondaryButton: .cancel(Text("Close"), action: {disconnect()}))
+		}
+		.onChange(of: keypadEditing) { editing in
+			keypad.releaseAll()
+			parsecViewController.controlEditorActive = editing
+			parsecViewController.resetKeyState()
+			if editing {
+				CParsec.sendReleaseMessage()
+				showKeyboard = false
+				parsecViewController.setKeyboardVisible(false)
+			}
+		}
+		.onChange(of: keypadVisible) { visible in
+			if !visible { keypadEditing = false }
 		}
 		.onChange(of: showSettings) { open in
 			if !open { applyStreamSettings() }
