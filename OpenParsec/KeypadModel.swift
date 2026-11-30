@@ -119,3 +119,35 @@ struct StickVector: Equatable {
     var axisX: Int16 { Int16((x * 32767).rounded()) }
     var axisY: Int16 { Int16((y * 32767).rounded()) }
 }
+
+enum RemoteText {
+    struct Stroke {
+        let key: UInt32
+        let shift: Bool
+    }
+    private static let map: [Character: Stroke] = {
+        var result: [Character: Stroke] = [:]
+        func row(_ normal: String, _ shifted: String, _ codes: [UInt32]) {
+            for ((plain, upper), key) in zip(zip(normal, shifted), codes) {
+                result[plain] = Stroke(key: key, shift: false)
+                result[upper] = Stroke(key: key, shift: true)
+            }
+        }
+        row("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Array(4...29))
+        row("1234567890", "!@#$%^&*()", Array(30...39))
+        row("-=[]\\;'\u{60},./", "_+{}|:\"~<>?", [45,46,47,48,49,51,52,53,54,55,56])
+        result[" "] = Stroke(key: 44, shift: false)
+        result["\n"] = Stroke(key: 40, shift: false)
+        result["\t"] = Stroke(key: 43, shift: false)
+        return result
+    }()
+    static func strokes(_ text: String) -> [Stroke]? {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var strokes: [Stroke] = []
+        for ch in normalized {
+            guard let stroke = map[ch] else { return nil }
+            strokes.append(stroke)
+        }
+        return strokes
+    }
+}

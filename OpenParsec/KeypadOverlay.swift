@@ -147,42 +147,42 @@ struct KeypadOverlay: View {
     @State private var confirmReset = false
     @State private var stickToRemove: KeypadButton?
 
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Spacer(minLength: 72)
-                if editing {
-                    Menu {
-                        Button("Button or combo") { selected = KeypadButton(label: "", keys: []) }
-                        ForEach(StickSide.allCases, id: \.self) { side in
-                            Button(side.title) {
-                                store.buttons.append(KeypadButton(label: side.title, keys: [], joystick: side,
-                                    x: side == .left ? 0.08 : 0.92, y: 0.65))
-                            }.disabled(store.buttons.contains { $0.joystick == side })
-                        }
-                    } label: { Label("Add", systemImage: "plus") }
-                    Button(action: { settings = true }) { Image(systemName: "slider.horizontal.3") }
-                        .accessibilityLabel("Control size and opacity")
-                } else {
-                    Button(action: { store.releaseAll() }) { Image(systemName: "hand.raised") }
-                        .accessibilityLabel("Release all keys")
-                }
-                Button(action: { store.releaseAll(); editing.toggle() }) {
-                    Label(editing ? "Done" : "Edit", systemImage: editing ? "checkmark" : "square.and.pencil")
-                }
-                Button(action: { store.releaseAll(); editing = false; visible = false }) {
-                    Image(systemName: "xmark")
-                }.accessibilityLabel("Hide controls")
-            }
-            .buttonStyle(PlainButtonStyle())
-            .font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
-            .padding(12).modifier(KeypadGlassStyle())
+    let paste: () -> Void
+    @AppStorage("keypad.toolbarBottom") private var toolbarBottom = false
+
+    private var tools: some View {
+        HStack(spacing: 0) {
             if editing {
-                Text("Drag to move • Tap a key to customize")
-                    .font(.caption).foregroundColor(.white)
-                    .padding(8).background(Color.black.opacity(0.7)).cornerRadius(8)
-                    .allowsHitTesting(false)
+                Menu {
+                    Button("Button or combo") { selected = KeypadButton(label: "", keys: []) }
+                    ForEach(StickSide.allCases, id: \.self) { side in
+                        Button(side.title) {
+                            store.buttons.append(KeypadButton(label: side.title, keys: [], joystick: side,
+                                x: side == .left ? 0.08 : 0.92, y: 0.65))
+                        }.disabled(store.buttons.contains { $0.joystick == side })
+                    }
+                } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
+                .accessibilityLabel("Add control")
+                Button("Done") { store.releaseAll(); editing = false }.padding(.horizontal, 8)
             }
+            Menu {
+                if !editing {
+                    Button("Edit layout") { store.releaseAll(); editing = true }
+                }
+                Button("Size and opacity") { settings = true }
+                Button("Paste text to computer", action: paste)
+                Button(toolbarBottom ? "Move tools to top" : "Move tools to bottom") { toolbarBottom.toggle() }
+                Button("Release held controls") { store.releaseAll() }
+                Button("Hide controls") { store.releaseAll(); editing = false; visible = false }
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+            }.accessibilityLabel("Control tools")
+        }
+        .fixedSize().foregroundColor(.white).modifier(KeypadGlassStyle())
+    }
+
+    var body: some View {
+        ZStack(alignment: toolbarBottom ? .bottomTrailing : .topTrailing) {
             GeometryReader { geometry in
                 ZStack {
                     if editing {
@@ -216,13 +216,14 @@ struct KeypadOverlay: View {
                         }
                     }
                     if editing && store.buttons.isEmpty {
-                        Text("Tap + Add to create your first control")
+                        Text("Tap + to add a control")
                             .foregroundColor(.white).padding().allowsHitTesting(false)
                     }
                 }
             }
+            tools.padding(.trailing, 16).padding(.vertical, 12)
         }
-        .padding(.top, 52).padding(.horizontal, 12).padding(.bottom, 28)
+        .edgesIgnoringSafeArea(.all)
         .sheet(item: $selected) { button in
             KeypadButtonEditor(button: button, isNew: !store.buttons.contains { $0.id == button.id }, save: { updated in
                 store.releaseAll()

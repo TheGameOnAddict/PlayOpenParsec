@@ -58,3 +58,8 @@ precondition(diagonal.axisX == diagonal.axisY && diagonal.axisX == 23170)
 let analog = KeypadButton(label: "Move", keys: [], joystick: .left)
 let savedStick = try JSONDecoder().decode(KeypadButton.self, from: JSONEncoder().encode(analog))
 precondition(savedStick.joystick == .left && decoded.joystick == nil)
+
+precondition(RemoteText.strokes("A!\r\n\tz")?.map { $0.key } == [4,30,40,43,29])
+precondition(RemoteText.strokes("A!z")?.map { $0.shift } == [true,true,false])
+precondition(RemoteText.strokes("abc🌍") == nil)
+for code in 32...126 { precondition(RemoteText.strokes(String(UnicodeScalar(code)!))?.count == 1) }
