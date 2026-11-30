@@ -409,12 +409,14 @@ class ParsecViewController: UIViewController, UIScrollViewDelegate, ParsecTouchI
 	}
 	
 	
+	var controlEditorActive = false
 	private var repeatTimer: Timer?
 	private var repeatKeyCode: Int = -1
 	private var optCmdRemapActive = false
 	private var altKeyHeld = false
 
 	override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+		guard !controlEditorActive else { super.pressesBegan(presses, with: event); return }
 		for press in presses {
 			guard let key = press.key else { continue }
 
@@ -1331,10 +1333,12 @@ extension ParsecViewController: UIKeyInput, UITextInputTraits {
 	}
 
 	func insertText(_ text: String) {
+		guard !controlEditorActive else { return }
 		CParsec.sendVirtualKeyboardInput(text: text)
 	}
 
 	func deleteBackward() {
+		guard !controlEditorActive else { return }
 		CParsec.sendVirtualKeyboardInput(text: "BACKSPACE")
 	}
 
@@ -1554,7 +1558,7 @@ class TouchOverlayView: UIView {
 	// trackpad input arrives as indirect-pointer touches but is handled entirely by GCMouse, so it's
 	// dropped here — otherwise it warps the direct-mode cursor and fights touchpad-mode drags.
 	private func forward(_ event: UIEvent?, moved: Bool) {
-		let active = (event?.allTouches ?? []).filter { touch in
+		let active = (event?.touches(for: self) ?? []).filter { touch in
 			guard touch.phase != .ended && touch.phase != .cancelled else { return false }
 			if #available(iOS 13.4, *), touch.type == .indirectPointer { return false }
 			return true

@@ -185,6 +185,10 @@ struct MenuRowsHeightKey: PreferenceKey {
 }
 
 struct ParsecView: View {
+	@StateObject private var keypad = KeypadStore()
+	@State private var keypadEditing = false
+	@State private var pasteShown = false
+	@AppStorage("keypad.visible.v1") private var keypadVisible = false
 	var controller: ContentView?
 
 	@State var showDCAlert: Bool = false
@@ -252,8 +256,13 @@ struct ParsecView: View {
 		ZStack {
 
 			UIViewControllerWrapper(self.parsecViewController)
+				.allowsHitTesting(!keypadEditing)
 				.zIndex(1)
 				.prefersPersistentSystemOverlaysHidden()
+
+			if keypadVisible && !showSettings && !showMenu && !isReconnecting && !connectionLost && !showDCAlert && !dataModel.isBlocked {
+				KeypadOverlay(store: keypad, visible: $keypadVisible, editing: $keypadEditing, paste: openPaste).zIndex(1.5)
+			}
 
 			ParsecStatusBar(showMenu: $showMenu, showDCAlert: $showDCAlert, DCAlertText: $DCAlertText, parsecViewController: parsecViewController, isReconnecting: $isReconnecting, connectionLost: $connectionLost, onSilentDisconnect: { disconnect() })
 
@@ -331,7 +340,28 @@ struct ParsecView: View {
 							Spacer()
 						}
 					}
-					if !hideKeyboardButton {
+					if !hideOverlay {
+						HStack {
+							Button(action: {
+								keypad.releaseAll()
+								keypadVisible = true
+								keypadEditing = true
+								showMenu = false
+							}) {
+								Image(systemName: "square.and.pencil")
+									.font(.system(size: 25, weight: .medium))
+									.foregroundColor(Color("Foreground"))
+									.frame(width: 48, height: 48)
+									.background(Color("BackgroundPrompt").opacity(keypadEditing && keypadVisible ? 0.85 : 0.5))
+									.cornerRadius(12)
+							}
+							.accessibilityLabel("Edit on-screen controls")
+							.accessibilityHint("Shows the keypad so you can move and customize buttons")
+							.padding(.leading)
+							Spacer()
+						}
+					}
+					if !hideKeyboardButton && !keypadEditing {
 						HStack {
 							Button(action: toggleKeyboard) {
 								Image(systemName: "keyboard")
@@ -364,8 +394,12 @@ struct ParsecView: View {
 					Spacer()
 				}
 			}
+			.opacity(keypadEditing && !showMenu ? 0 : 1)
+			.allowsHitTesting(!keypadEditing || showMenu)
 			.zIndex(2)
 		}
+		.onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ParsecInputReleased"))) { _ in keypad.releaseAll() }
+		.onDisappear { keypad.releaseAll(); parsecViewController.controlEditorActive = false }
 		.statusBarHidden(SettingsHandler.hideStatusBar)
 		.alert(isPresented: $showDCAlert) {
 			Alert(title: Text(DCAlertText),
@@ -379,7 +413,24 @@ struct ParsecView: View {
 				  }),
 				  secondaryButton: .cancel(Text("Close"), action: {disconnect()}))
 		}
-		.onChange(of: showSettings) { open in
+		.onChange(of: keypadEditing) { editing in
+			keypad.releaseAll()
+			parsecViewController.controlEditorActive = editing
+			parsecViewController.resetKeyState()
+			if editing {
+				CParsec.sendReleaseMessage()
+				showKeyboard = false
+				parsecViewController.setKeyboardVisible(false)
+			}
+		}
+		.onChange(of: keypadVisible) { visible in
+			if !visible { keypadEditing = false }
+		}
+		.sheet(isPresented: $pasteShown) { RemotePasteSheet() }
+        .onChange(of: isReconnecting || connectionLost || showDCAlert || dataModel.isBlocked) { blocked in
+            if blocked { pasteShown = false }
+        }
+        .onChange(of: showSettings) { open in
 			if !open { applyStreamSettings() }
 		}
 		.onChange(of: isReconnecting) { reconnecting in
@@ -406,7 +457,11 @@ struct ParsecView: View {
 		VStack(spacing: 3) {
 			ScrollView {
 				VStack(spacing: 3) {
-					Button(action: disableOverlay) {
+					Button(action: { keypad.releaseAll(); keypadVisible.toggle(); showMenu = false }) {
+						Text(keypadVisible ? "Hide Keypad" : "Show Keypad").padding(8).frame(maxWidth: .infinity)
+					}
+					Button("Paste text to computer", action: openPaste).padding(8)
+                    Button(action: disableOverlay) {
 						Text("Hide Buttons")
 							.padding(8)
 							.frame(maxWidth: .infinity)
@@ -616,6 +671,17 @@ struct ParsecView: View {
 		parsecViewController.setKeyboardVisible(showKeyboard)
 	}
 
+    private func openPaste() {
+        guard !connectionLost, !isReconnecting, !showDCAlert, !dataModel.isBlocked else { return }
+        keypad.releaseAll()
+        parsecViewController.resetKeyState()
+        CParsec.sendReleaseMessage()
+        showKeyboard = false
+        parsecViewController.setKeyboardVisible(false)
+        showMenu = false
+        pasteShown = true
+    }
+
 	func openSettings() {
 		decoderAtOpen = SettingsHandler.decoder
 		fpsAtOpen = SettingsHandler.preferredFramesPerSecond
@@ -729,6 +795,7 @@ struct ParsecView: View {
 	}*/
 
 	func disconnect(isBackgroundDisconnect: Bool = false) {
+		keypad.releaseAll()
 		appNote("[stream] disconnect\(isBackgroundDisconnect ? " in the background" : "")")
 		if !isBackgroundDisconnect {
 			ParsecBackgroundManager.shared.endSession()
@@ -827,4 +894,60 @@ private extension View {
 			return self
 		}
 	}
+}
+
+
+private struct RemotePasteSheet: View {
+    @Environment(\.presentationMode) private var presentation
+    @State private var draft = ""
+    @State private var message = ""
+    @State private var queue: [RemoteText.Stroke] = []
+    @State private var index = 0
+    private let timer = Timer.publish(every: 0.025, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        NavigationView {
+            VStack(alignment: .leading, spacing: 12) {
+                Button("Read phone clipboard") {
+                    if let text = UIPasteboard.general.string, !text.isEmpty {
+                        draft = text
+                        message = ""
+                    } else { message = "No clipboard text available." }
+                }.disabled(!queue.isEmpty)
+                TextEditor(text: $draft)
+                    .padding(6)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary))
+                    .disabled(!queue.isEmpty)
+                Text(message.isEmpty ? "Focus a field on the computer first. Text is typed using a US keyboard layout. Line breaks send Enter." : message)
+                    .font(.footnote).foregroundColor(.secondary)
+                if !queue.isEmpty { ProgressView(value: Double(index), total: Double(queue.count)) }
+            }
+            .padding().navigationTitle("Paste to computer").navigationBarTitleDisplayMode(.inline)
+            .navigationBarItems(leading: Button(queue.isEmpty ? "Close" : "Stop") {
+                queue = []; presentation.wrappedValue.dismiss()
+            }, trailing: Button("Send") {
+                guard let strokes = RemoteText.strokes(draft) else {
+                    message = "This text contains characters outside the US keyboard layout. Edit it before sending."
+                    return
+                }
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                index = 0; queue = strokes; message = ""
+            }.disabled(draft.isEmpty || !queue.isEmpty))
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+        .onReceive(timer) { _ in
+            guard index < queue.count, UIApplication.shared.applicationState == .active else { return }
+            let s = queue[index]
+            if s.shift { CParsec.sendKeyboardMessage(keyCode: 225, pressed: true) }
+            CParsec.sendKeyboardMessage(keyCode: s.key, pressed: true)
+            CParsec.sendKeyboardMessage(keyCode: s.key, pressed: false)
+            if s.shift { CParsec.sendKeyboardMessage(keyCode: 225, pressed: false) }
+            index += 1
+            if index == queue.count { queue = []; presentation.wrappedValue.dismiss() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            if !queue.isEmpty { queue = []; message = "Sending stopped." }
+        }
+        .onDisappear { queue = [] }
+    }
 }
